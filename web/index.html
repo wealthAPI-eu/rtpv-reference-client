@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Live Portfolio Value</title>
+  <style>
+    :root {
+      --surface: #fcfcfb;
+      --panel: #f0efec;
+      --border: #d9d8d3;
+      --text-primary: #0b0b0b;
+      --text-secondary: #52514e;
+      --series: #2a78d6;
+      --grid: #e4e3df;
+      --good: #0ca30c;
+      --warning: #c98500;
+      --critical: #e34948;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --surface: #1a1a19;
+        --panel: #262624;
+        --border: #3a3a37;
+        --text-primary: #f0efec;
+        --text-secondary: #c3c2b7;
+        --series: #3987e5;
+        --grid: #2f2f2d;
+        --good: #0ca30c;
+        --warning: #eda100;
+        --critical: #e66767;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 16px;
+      background: var(--surface);
+      color: var(--text-primary);
+      font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    main { max-width: 1040px; margin: 0 auto; display: grid; gap: 16px; }
+    h1 { font-size: 1.35rem; margin: 0; }
+    .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 16px; }
+    form { display: grid; gap: 12px; }
+    label { display: grid; gap: 4px; color: var(--text-secondary); font-size: 0.85rem; }
+    input, textarea {
+      width: 100%;
+      font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--text-primary);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px;
+    }
+    textarea { min-height: 9rem; resize: vertical; }
+    .buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+    button {
+      font: inherit;
+      padding: 8px 16px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-primary);
+      cursor: pointer;
+    }
+    button.primary { background: var(--series); border-color: var(--series); color: #fff; }
+    button:disabled { opacity: 0.5; cursor: default; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+    .stat .label { color: var(--text-secondary); font-size: 0.8rem; }
+    .stat .number { font-size: 1.6rem; font-variant-numeric: tabular-nums; }
+    .stat .text { font-size: 1.05rem; padding-top: 6px; }
+    .status::before {
+      content: "";
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      margin-right: 8px;
+      background: var(--text-secondary);
+    }
+    .status[data-tone="good"]::before { background: var(--good); }
+    .status[data-tone="warning"]::before { background: var(--warning); }
+    .status[data-tone="critical"]::before { background: var(--critical); }
+    .chart-box { position: relative; height: 340px; }
+    #messages {
+      margin: 0;
+      padding-left: 18px;
+      color: var(--text-secondary);
+      font-size: 0.85rem;
+      max-height: 10rem;
+      overflow: auto;
+    }
+    .hint { color: var(--text-secondary); font-size: 0.85rem; margin: 0; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Portfolio value today</h1>
+
+  <form id="settings" class="panel" autocomplete="off">
+    <label>Service base URL
+      <input id="base-url" value="http://localhost:8081" spellcheck="false">
+    </label>
+    <label>JWT token (kept in memory only, never stored)
+      <input id="token" type="password" spellcheck="false">
+    </label>
+    <label>Portfolio (JSON)
+      <textarea id="portfolio" spellcheck="false"></textarea>
+    </label>
+    <div class="buttons">
+      <button id="connect" class="primary" type="submit">Load and go live</button>
+      <button id="update-portfolio" type="button" disabled>Send changed portfolio</button>
+      <button id="disconnect" type="button" disabled>Disconnect</button>
+    </div>
+    <p class="hint">This page's origin must be allowed by the service (CORS), see README.</p>
+  </form>
+
+  <section class="panel stats" aria-live="polite">
+    <div class="stat"><div class="label">Current value</div><div id="value" class="number">–</div></div>
+    <div class="stat"><div class="label">Currency</div><div id="currency" class="text">–</div></div>
+    <div class="stat"><div class="label">Last update</div><div id="updated" class="text">–</div></div>
+    <div class="stat"><div class="label">Connection</div><div id="status" class="text status">not connected</div></div>
+  </section>
+
+  <section class="panel">
+    <div class="chart-box"><canvas id="chart" aria-label="Portfolio value over the day"></canvas></div>
+  </section>
+
+  <section class="panel">
+    <div class="label hint">Messages from the server</div>
+    <ul id="messages"></ul>
+  </section>
+</main>
+
+<!-- Chart.js, pinned to an exact version and checked with Subresource Integrity. -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"
+        integrity="sha384-bs/nf9FbdNouRbMiFcrcZfLXYPKiPaGVGplVbv7dLGECccEXDW+S3zjqSKR5ZEaD"
+        crossorigin="anonymous"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
