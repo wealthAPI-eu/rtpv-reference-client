@@ -1,0 +1,19 @@
+{
+  "name": "rtpv-reference-consumer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Reference clients (Node.js CLI and web page) for the realtime portfolio valuation API",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "cli": "node node/cli.js",
+    "web": "node tools/serve-static.js",
+    "mock": "node mock/mock-server.js",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "devDependencies": {
+    "ws": "8.18.3"
+  }
+}
