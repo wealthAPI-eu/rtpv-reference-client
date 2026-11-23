@@ -153,8 +153,9 @@ The server then sends text messages of three kinds:
    }
    ```
 
-   `timestamp` (UTC) is the time of the newest quote included in the value; for the first value it is the time
-   you subscribed. `serverReceivedTimestamp` is when
+   `timestamp` (UTC) is the time of the newest quote included in the value. It never goes backwards, so a quote
+   older than one already included changes `value` but not `timestamp`. If no quote time is known yet, the first
+   value carries the time it was calculated. `serverReceivedTimestamp` is when
    the service received the quote that caused this update, `serverSentTimestamp` when it sent the value
    (both milliseconds since 1970). Their difference is the time the service needed; your receive time minus
    `serverSentTimestamp` is roughly the network delay (this compares two clocks, so it can be off or even
