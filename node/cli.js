@@ -19,7 +19,7 @@ import {
 const DEFAULT_PORTFOLIO = fileURLToPath(new URL('../example-portfolio.json', import.meta.url));
 
 const HELP = `Options:
-  --base-url URL     RTPV base URL (default: $RTPV_BASE_URL or http://localhost:8081)
+  --base-url URL     RTPV base URL (default: $RTPV_BASE_URL or https://sandbox.wealthapi.eu)
   --portfolio FILE   portfolio JSON file (default: example-portfolio.json)
   --all              print every point of the intra-day series, not only the summary
   --series-only      print the intra-day series and exit, without the live stream
@@ -44,7 +44,7 @@ async function main() {
 function readOptions() {
   const { values } = parseArgs({
     options: {
-      'base-url': { type: 'string', default: process.env.RTPV_BASE_URL || 'http://localhost:8081' },
+      'base-url': { type: 'string', default: process.env.RTPV_BASE_URL || 'https://sandbox.wealthapi.eu' },
       portfolio: { type: 'string', default: DEFAULT_PORTFOLIO },
       all: { type: 'boolean', default: false },
       'series-only': { type: 'boolean', default: false },

@@ -33,11 +33,17 @@ Draw the series from step 1, then append every value from step 3 to the same cha
 
 ## What you need
 
-* **Base URL** of the service, for example `https://api.example.com`. All paths below start with
-  `/realtimePortfolioValuation/api`.
-* **A JWT access token** from wealthAPI. Send it as `Authorization: Bearer <token>`. Treat it like a
+* **Base URL** of the service. For integration and testing use the sandbox:
+  **`https://sandbox.wealthapi.eu`**. We give you the production URL when you go live. All paths below
+  start with `/realtimePortfolioValuation/api`.
+* **A JWT access token** issued by wealthAPI. We agree with you separately how you obtain it. Send it as `Authorization: Bearer <token>`. Treat it like a
   password: do not log it, do not put it in URLs or command lines, do not commit it.
 * **The portfolio** you want valued.
+
+The API reference (OpenAPI/Swagger) for the REST endpoints is at
+<https://sandbox.wealthapi.eu/realtimePortfolioValuation/api/swagger-ui/index.html>
+(machine-readable: `…/realtimePortfolioValuation/api/v3/api-docs`). This guide adds what Swagger cannot show:
+the WebSocket stream, the authentication flow and how to stay connected.
 
 ## The portfolio
 
@@ -201,6 +207,8 @@ Both clients here (`shared/live-session.js`) do this:
 * A refused WebSocket handshake (for example an expired cookie) is not reported with a status code in
   browsers: you only see an `error` event followed by a `close` event (usually code 1006). Treat it like any
   other disconnect.
+* **Connections last at most one hour.** The load balancer closes every WebSocket after 60 minutes, even an
+  active one. Expect this close and reconnect as described above; with the backoff your users won't notice it.
 * Close code `1011` means the server could not process the portfolio (for example a currency it could not
   convert). Reconnecting with the same portfolio will likely fail again; check the portfolio.
 
@@ -233,7 +241,7 @@ npm install                      # once; only needed for the mock server and the
 ### Command-line client
 
 ```sh
-export RTPV_BASE_URL=https://<host>  # or pass --base-url; default http://localhost:8081
+export RTPV_BASE_URL=https://sandbox.wealthapi.eu  # the default; or pass --base-url
 read -rs RTPV_TOKEN && export RTPV_TOKEN   # paste the token; it is not echoed nor kept in shell history
 node node/cli.js                 # series summary, then live values until Ctrl+C
 node node/cli.js --all           # print every point of the series
@@ -268,7 +276,9 @@ npm run web                      # serves this folder on http://localhost:8000
 Open <http://localhost:8000/web/>, enter the base URL and the token, check the portfolio and press
 **Load and go live**. Any static web server works; the page has no build step. The page loads Chart.js 4.4.1
 from cdnjs (pinned, with an integrity check). Remember that the page's origin must be allowed by the service
-(see above).
+(see above). The sandbox allows `http://localhost:8000`, so the page works against the sandbox as served
+by `npm run web`. Use a normal browser window: private windows and Safari block the cross-site `ws_auth`
+cookie, and the live stream is then refused (see "Using the service from a web page").
 
 ### Trying both without an account (mock server)
 
