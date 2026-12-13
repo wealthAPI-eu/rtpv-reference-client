@@ -1,7 +1,8 @@
 // A small stand-in for the RTPV service, for trying the reference clients without credentials.
 // It imitates the public behaviour of the real service: paths, Bearer auth, the ws_auth cookie,
-// CORS, the WebSocket frames (including the plain-text acknowledgement and error frames).
-// The numbers it returns are made up.
+// CORS, and the WebSocket protocol v2 (subscribe in portfolio and depots mode, subscribed, value and
+// error frames, the one-per-second limit for depots subscribes).
+// The numbers it returns are made up. Every positive depot ID exists and holds invented positions.
 //
 // Environment: MOCK_PORT (18081), MOCK_TOKEN (mock-token), MOCK_TICK_MS (500),
 //   MOCK_ALLOWED_ORIGINS (http://localhost:8000,http://localhost:18000),
@@ -10,9 +11,10 @@
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { API_PREFIX, portfolioProblems } from '../shared/rtpv-protocol.js';
+import { API_PREFIX, depotIdsProblems, portfolioProblems, subscribeProblems } from '../shared/rtpv-protocol.js';
 
 const SLOT_MS = 15 * 60 * 1000;
+const DEPOTS_SUBSCRIBE_INTERVAL_MS = 1_000;
 
 export function startMockServer(settings = {}) {
   const config = {
@@ -43,6 +45,7 @@ export function startMockServer(settings = {}) {
 
 const ROUTES = {
   [`POST ${API_PREFIX}/realTimePortfolioValuation/`]: handleIntraDaySeries,
+  [`GET ${API_PREFIX}/realTimePortfolioValuation/depots`]: handleDepotsSeries,
   [`POST ${API_PREFIX}/websocketAuth/`]: handleWebSocketAuth,
   [`GET ${API_PREFIX}/actuator/health`]: (config, request, response) => sendJson(response, 200, { status: 'UP' }),
 };
@@ -74,8 +77,20 @@ function applyCors(config, request, response) {
 
 async function handleIntraDaySeries(config, request, response) {
   const portfolio = parseJson(await readBody(request));
-  if (!portfolio || !Array.isArray(portfolio.securities)) return send(response, 400);
-  sendJson(response, 200, { valuations: intraDayValuations(portfolio, Date.now()) });
+  const problems = portfolio ? portfolioProblems(portfolio) : ['The body is not valid JSON.'];
+  if (problems.length > 0) return sendJson(response, 400, errorMessage('BAD_REQUEST', problems[0]));
+  const currency = portfolio.targetCurrency ?? 'EUR';
+  sendJson(response, 200, { valuations: intraDayValuations(portfolio.securities, currency, Date.now()) });
+}
+
+// GET …/depots?depotId=1&depotId=2&targetCurrency=EUR
+function handleDepotsSeries(config, request, response) {
+  const query = new URL(request.url, 'http://mock').searchParams;
+  const depotIds = query.getAll('depotId').map(Number);
+  const currency = query.get('targetCurrency') ?? 'EUR';
+  const problems = depotIdsProblems(depotIds);
+  if (problems.length > 0) return sendJson(response, 400, errorMessage('BAD_REQUEST', problems[0]));
+  sendJson(response, 200, { valuations: intraDayValuations(depotPositions(depotIds), currency, Date.now()) });
 }
 
 // The real service sends the JWT back as an HttpOnly, Secure, SameSite=None cookie valid for 300 s.
@@ -85,10 +100,9 @@ function handleWebSocketAuth(config, request, response) {
 }
 
 // One value per 15-minute slot from 00:00 UTC today up to the latest slot that has started.
-function intraDayValuations(portfolio, nowMs) {
+function intraDayValuations(positions, currency, nowMs) {
   const startOfDay = Math.floor(nowMs / 86_400_000) * 86_400_000;
-  const base = portfolioValue(portfolio.securities, (security) => security.latestQuote);
-  const currency = portfolio.targetCurrency ?? 'EUR';
+  const base = portfolioValue(positions, (position) => position.latestQuote);
   const valuations = [];
   for (let slot = startOfDay; slot <= nowMs; slot += SLOT_MS) {
     const drift = 1 + 0.004 * Math.sin((nowMs - slot) / (2 * 3_600_000)); // ends close to the live value
@@ -110,50 +124,94 @@ function handleUpgrade(config, webSockets, request, socket, head) {
 }
 
 function runLiveSession(config, webSocket) {
-  let subscription = null;
+  const connection = { lastSubscriptionId: 0, lastDepotsSubscribeAt: null, subscription: null };
   webSocket.on('message', (data) => {
-    const portfolio = parseJson(String(data));
-    if (!portfolio || portfolioProblems(portfolio).length > 0) {
-      webSocket.send(JSON.stringify({ message: 'Received data is not a valid Portfolio', code: 'BAD_REQUEST' }));
-      return;
+    const message = parseJson(String(data));
+    const problems = message ? subscribeProblems(message) : ['Received data is not a valid subscribe message'];
+    if (problems.length > 0) return sendFrame(webSocket, errorMessage('BAD_REQUEST', problems[0]));
+    if (message.mode === 'depots') {
+      const now = Date.now();
+      if (now - (connection.lastDepotsSubscribeAt ?? -Infinity) < DEPOTS_SUBSCRIBE_INTERVAL_MS) {
+        return sendFrame(webSocket, errorMessage('TOO_MANY_REQUESTS', 'At most one depots subscribe per second'));
+      }
+      connection.lastDepotsSubscribeAt = now;
     }
-    webSocket.send(`Received portfolio with ${portfolio.securities.length} securities.`);
-    subscription?.stop(); // a new portfolio replaces the previous subscription
-    subscription = subscribe(config, webSocket, portfolio);
+    const positions = message.mode === 'depots' ? depotPositions(message.depotIds) : message.securities;
+    connection.subscription?.stop(); // a new subscribe replaces the current subscription
+    connection.lastSubscriptionId += 1;
+    connection.subscription = subscribe(config, webSocket, connection.lastSubscriptionId, positions,
+      message.targetCurrency ?? 'EUR');
   });
-  webSocket.on('close', () => subscription?.stop());
+  webSocket.on('close', () => connection.subscription?.stop());
   if (config.dropAfterMs > 0) setTimeout(() => webSocket.close(1001, 'mock restart'), config.dropAfterMs);
 }
 
-function subscribe(config, webSocket, portfolio) {
-  const prices = new Map(portfolio.securities.map((security) => [security.isin, security.latestQuote]));
-  const currency = portfolio.targetCurrency ?? 'EUR';
-  const valueNow = () => round(portfolioValue(portfolio.securities, (security) => prices.get(security.isin)));
-  sendValue(webSocket, { timestamp: isoNow(), value: valueNow(), currency, serverReceivedTimestamp: null,
-    serverSentTimestamp: null });
+function subscribe(config, webSocket, subscriptionId, positions, currency) {
+  const live = positions.filter((position) => isIsin(position.isin));
+  const prices = new Map(live.map((position) => [position.isin, position.latestQuote]));
+  const staticPositions = positions.filter((position) => !isIsin(position.isin))
+    .map((position) => ({ isin: position.isin, reason: 'NO_ISIN' }));
+  sendFrame(webSocket, { kind: 'subscribed', subscriptionId, livePositions: prices.size, staticPositions });
+
+  const priceOf = (position) => prices.get(position.isin) ?? position.latestQuote;
+  const valueNow = () => round(portfolioValue(positions, priceOf));
+  // The first value has no diagnostics timestamps: it is not caused by a quote.
+  sendFrame(webSocket, { kind: 'value', subscriptionId, timestamp: isoNow(), value: valueNow(), currency });
   const timer = setInterval(() => {
-    const security = portfolio.securities[Math.floor(Math.random() * portfolio.securities.length)];
-    prices.set(security.isin, prices.get(security.isin) * (1 + (Math.random() - 0.5) * 0.002));
+    if (live.length === 0) return;
+    const position = live[Math.floor(Math.random() * live.length)];
+    prices.set(position.isin, prices.get(position.isin) * (1 + (Math.random() - 0.5) * 0.002));
     const receivedAt = Date.now() - 2;
-    sendValue(webSocket, { timestamp: isoNow(), value: valueNow(), currency, serverReceivedTimestamp: receivedAt,
-      serverSentTimestamp: Date.now() });
+    sendFrame(webSocket, { kind: 'value', subscriptionId, timestamp: isoNow(), value: valueNow(), currency,
+      serverReceivedTimestamp: receivedAt, serverSentTimestamp: Date.now() });
   }, config.tickMs);
   return { stop: () => clearInterval(timer) };
 }
 
-function sendValue(webSocket, value) {
-  if (webSocket.readyState === webSocket.OPEN) webSocket.send(JSON.stringify(value));
+function sendFrame(webSocket, frame) {
+  if (webSocket.readyState === webSocket.OPEN) webSocket.send(JSON.stringify(frame));
+}
+
+function errorMessage(code, message) {
+  return { kind: 'error', code, message };
+}
+
+// ---- Invented depots ----
+
+const DEPOT_SECURITIES = [
+  { isin: 'US0378331005', type: '11_stock', latestQuote: 228.40 },
+  { isin: 'US5949181045', type: '11_stock', latestQuote: 412.15 },
+  { isin: 'US0231351067', type: '11_stock', latestQuote: 196.80 },
+  { isin: 'US11135F1012', type: '11_stock', latestQuote: 301.25 },
+  { isin: 'US02079K3059', type: '11_stock', latestQuote: 241.60 },
+  { isin: 'US4781601046', type: '11_stock', latestQuote: 172.35 },
+  { isin: 'DE000BU2Z049', type: '31_bond', latestQuote: 101.42 },
+];
+
+// Every depot holds three securities picked by its ID, plus one position without an ISIN (a static position).
+function depotPositions(depotIds) {
+  return depotIds.flatMap((id) => [
+    ...[0, 1, 2].map((k) => {
+      const security = DEPOT_SECURITIES[(id + 2 * k) % DEPOT_SECURITIES.length];
+      const numberOfLots = security.type === '31_bond' ? 1000 * (1 + (id % 5)) : 5 * (1 + ((id + k) % 7));
+      return { ...security, numberOfLots, currency: 'EUR' };
+    }),
+    { isin: '', type: '71_massets', numberOfLots: 1, latestQuote: 1000 + id, currency: 'EUR' },
+  ]);
 }
 
 // ---- Helpers ----
 
-// Bonds (type BOND) are quoted in percent of the nominal amount.
-function portfolioValue(securities, priceOf) {
-  return securities.reduce((total, security) => {
-    const factor = security.type.toUpperCase() === 'BOND' ? 0.01 : 1;
-    return total + security.numberOfLots * priceOf(security) * factor;
+// Bonds (type 31_bond) and positions with quoteNotation PERCENT are quoted in percent of the nominal amount.
+function portfolioValue(positions, priceOf) {
+  return positions.reduce((total, position) => {
+    const factor = position.type === '31_bond' || position.quoteNotation === 'PERCENT' ? 0.01 : 1;
+    return total + position.numberOfLots * priceOf(position) * factor;
   }, 0);
 }
+
+// A 12-character ISIN gets live quotes; anything else (empty, "_NA_…") is a static position.
+const isIsin = (isin) => /^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(isin);
 
 function rejectUpgrade(socket, status) {
   socket.end(`HTTP/1.1 ${status} ${http.STATUS_CODES[status]}\r\nContent-Length: 0\r\n\r\n`);

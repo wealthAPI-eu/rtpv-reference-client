@@ -1,16 +1,17 @@
-// Keeps one live WebSocket subscription running: authenticate, connect, send the portfolio,
-// and on any disconnect wait (with backoff), authenticate again, reconnect and send the portfolio again.
+// Keeps one live WebSocket subscription running: authenticate, connect, send the subscribe message,
+// and on any disconnect wait (with backoff), authenticate again, reconnect and subscribe again.
 // Runs in Node.js and in the browser; the environment-specific parts are passed in as functions.
 
 import { parseServerFrame, reconnectDelayMs, REFETCH_SERIES_AFTER_GAP_MS } from './rtpv-protocol.js';
 
 const OPEN = 1; // WebSocket.OPEN
+const TOO_MANY_REQUESTS_WAIT_MS = 1_000; // depots subscribes: at most one per second per connection
 
 // options:
-//   portfolio       the portfolio object to subscribe to
+//   subscription    the subscribe message (see portfolioSubscribe / depotsSubscribe)
 //   authenticate()  async; obtains the ws_auth cookie. Throw an error with `status` 401/403 to stop retrying.
 //   openSocket(auth) returns a new WebSocket; `auth` is whatever authenticate() returned
-//   onFrame(frame, receivedAtMs)  every parsed server frame (see parseServerFrame)
+//   onFrame(frame, receivedAtMs)  every parsed server frame (see parseServerFrame), except stale values
 //   onStatus(status, detail)      'authenticating' | 'connecting' | 'live' | 'reconnecting' | 'stopped' | 'failed'
 //   onLongGap()     called after reconnecting from a gap longer than REFETCH_SERIES_AFTER_GAP_MS
 export function startLiveSession(options) {
@@ -19,12 +20,18 @@ export function startLiveSession(options) {
   const schedule = options.schedule ?? setTimeout;
   const cancelSchedule = options.cancelSchedule ?? clearTimeout;
 
-  let portfolio = options.portfolio;
+  let subscription = options.subscription;
   let socket = null;
   let stopped = false;
   let attempt = 0;
   let disconnectedAt = null;
   let retryTimer = null;
+  // Per connection: the latest confirmed subscriptionId, whether a subscribe is waiting for its answer,
+  // and the subscribe to send once it is answered.
+  let latestSubscriptionId = 0;
+  let awaitingAnswer = false;
+  let queued = null;
+  let resendTimer = null;
 
   async function connect() {
     if (stopped) return;
@@ -41,19 +48,67 @@ export function startLiveSession(options) {
     onStatus('connecting');
     socket = openSocket(auth);
     socket.onopen = handleOpen;
-    socket.onmessage = (event) => onFrame(parseServerFrame(event.data), now());
+    socket.onmessage = (event) => handleFrame(parseServerFrame(event.data), now());
     socket.onclose = (event) => handleClose(event);
   }
 
   function handleOpen() {
-    // Subscribing = sending the portfolio as one JSON text frame.
-    // Sending another portfolio later on the same socket replaces this subscription.
-    socket.send(JSON.stringify(portfolio));
+    // subscriptionIds start at 1 again on every connection.
+    latestSubscriptionId = 0;
+    awaitingAnswer = false;
+    queued = null;
+    send(subscription);
     const gapMs = disconnectedAt === null ? 0 : now() - disconnectedAt;
     attempt = 0;
     disconnectedAt = null;
     onStatus('live');
     if (gapMs > REFETCH_SERIES_AFTER_GAP_MS) onLongGap(gapMs);
+  }
+
+  // Sends a subscribe now, or after the answer to the one still in flight. Only the newest waiting one is kept.
+  function send(message) {
+    if (awaitingAnswer) {
+      queued = message;
+      return;
+    }
+    awaitingAnswer = true;
+    socket.send(JSON.stringify(message));
+  }
+
+  function handleFrame(frame, receivedAtMs) {
+    if (frame.kind === 'subscribed') {
+      latestSubscriptionId = frame.subscriptionId;
+      answered();
+    } else if (frame.kind === 'value' && frame.subscriptionId < latestSubscriptionId) {
+      return; // a value of an earlier subscription: drop it
+    } else if (frame.kind === 'error') {
+      // The token is checked once, at the handshake; reconnecting with the same token does not help.
+      if (frame.code === 'TOKEN_INVALID') {
+        onFrame(frame, receivedAtMs);
+        return fail(Object.assign(new Error(`${frame.code}: ${frame.message}`), { code: frame.code }));
+      }
+      if (frame.code === 'TOO_MANY_REQUESTS') waitThenResubscribe();
+      else answered();
+    }
+    onFrame(frame, receivedAtMs);
+  }
+
+  // The subscribe in flight got its answer: send the one waiting, if any.
+  function answered() {
+    awaitingAnswer = false;
+    if (queued === null) return;
+    const next = queued;
+    queued = null;
+    send(next);
+  }
+
+  // A depots subscribe came too fast. Hold subscribes for a second, then send the newest one again.
+  function waitThenResubscribe() {
+    queued = subscription;
+    const waitingOn = socket;
+    resendTimer = schedule(() => {
+      if (socket === waitingOn && socket.readyState === OPEN) answered();
+    }, TOO_MANY_REQUESTS_WAIT_MS);
   }
 
   function handleClose(event) {
@@ -73,7 +128,10 @@ export function startLiveSession(options) {
   }
 
   function fail(error) {
+    if (stopped) return;
     stopped = true;
+    cancelSchedule(resendTimer);
+    socket?.close(1000);
     onStatus('failed', { error });
   }
 
@@ -81,16 +139,18 @@ export function startLiveSession(options) {
     if (stopped) return;
     stopped = true;
     cancelSchedule(retryTimer);
+    cancelSchedule(resendTimer);
     socket?.close(1000);
     onStatus('stopped');
   }
 
   // Replaces the subscription on the open socket (and remembers it for reconnects).
-  function changePortfolio(nextPortfolio) {
-    portfolio = nextPortfolio;
-    if (socket?.readyState === OPEN) socket.send(JSON.stringify(nextPortfolio));
+  // A new subscribe replaces the current subscription on the server.
+  function changeSubscription(nextSubscription) {
+    subscription = nextSubscription;
+    if (socket?.readyState === OPEN) send(nextSubscription);
   }
 
   connect();
-  return { stop, changePortfolio };
+  return { stop, changeSubscription };
 }

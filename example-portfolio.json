@@ -1,14 +1,14 @@
 {
   "targetCurrency": "EUR",
   "securities": [
-    { "isin": "US0378331005", "numberOfLots": 25, "type": "STOCK", "latestQuote": 228.40, "currency": "EUR" },
-    { "isin": "US5949181045", "numberOfLots": 12, "type": "STOCK", "latestQuote": 412.15, "currency": "EUR" },
-    { "isin": "US0231351067", "numberOfLots": 30, "type": "STOCK", "latestQuote": 196.80, "currency": "EUR" },
-    { "isin": "US11135F1012", "numberOfLots": 20, "type": "STOCK", "latestQuote": 301.25, "currency": "EUR" },
-    { "isin": "US02079K3059", "numberOfLots": 40, "type": "STOCK", "latestQuote": 241.60, "currency": "EUR" },
-    { "isin": "US4781601046", "numberOfLots": 15, "type": "STOCK", "latestQuote": 172.35, "currency": "EUR" },
-    { "isin": "US88160R1014", "numberOfLots": 10, "type": "STOCK", "latestQuote": 365.90, "currency": "EUR" },
-    { "isin": "DE000HV4YDM6", "numberOfLots": 10000, "type": "BOND", "latestQuote": 99.85, "currency": "EUR" },
-    { "isin": "DE000BU2Z049", "numberOfLots": 5000, "type": "BOND", "latestQuote": 101.42, "currency": "EUR" }
+    { "isin": "US0378331005", "numberOfLots": 25, "type": "11_stock", "latestQuote": 228.40, "currency": "EUR" },
+    { "isin": "US5949181045", "numberOfLots": 12, "type": "11_stock", "latestQuote": 412.15, "currency": "EUR" },
+    { "isin": "US0231351067", "numberOfLots": 30, "type": "11_stock", "latestQuote": 196.80, "currency": "EUR" },
+    { "isin": "US11135F1012", "numberOfLots": 20, "type": "11_stock", "latestQuote": 301.25, "currency": "EUR" },
+    { "isin": "US02079K3059", "numberOfLots": 40, "type": "11_stock", "latestQuote": 241.60, "currency": "EUR" },
+    { "isin": "US4781601046", "numberOfLots": 15, "type": "11_stock", "latestQuote": 172.35, "currency": "EUR" },
+    { "isin": "US88160R1014", "numberOfLots": 10, "type": "11_stock", "latestQuote": 365.90, "currency": "EUR" },
+    { "isin": "DE000HV4YDM6", "numberOfLots": 10000, "type": "31_bond", "latestQuote": 99.85, "currency": "EUR" },
+    { "isin": "DE000BU2Z049", "numberOfLots": 5000, "type": "31_bond", "latestQuote": 101.42, "currency": "EUR" }
   ]
 }
