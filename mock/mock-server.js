@@ -212,7 +212,8 @@ function portfolioValue(positions, priceOf) {
 
 // A 12-character ISIN gets live quotes; anything else (empty, "_NA_…") is a static position.
 const isIsin = (isin) => /^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(isin);
-const isLive = (position) => isIsin(position.isin) && position.type !== '82_crypto';
+const NOT_IN_FEED = new Set(['61_pmetals', '71_massets', '81_fcurr', '82_crypto', '91_managed']);
+const isLive = (position) => isIsin(position.isin) && !NOT_IN_FEED.has(position.type);
 
 function rejectUpgrade(socket, status) {
   socket.end(`HTTP/1.1 ${status} ${http.STATUS_CODES[status]}\r\nContent-Length: 0\r\n\r\n`);

@@ -209,7 +209,7 @@ Confirms a `subscribe`. The new subscription's values follow it.
 * `livePositions` counts the positions valued with live quotes (positions with the same ISIN count once).
 * `staticPositions` lists the positions valued at a fixed amount, without live updates: `NO_ISIN` (no valid
   ISIN), `NO_PRICE` (depots mode: wealthAPI has no quote for it) or `NOT_IN_FEED` (the live quote feed does not
-  carry its type; today that is `82_crypto`).
+  carry its type: `61_pmetals`, `71_massets`, `81_fcurr`, `82_crypto` or `91_managed`).
 
 ### `value` (the service sends)
 
