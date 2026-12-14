@@ -147,10 +147,10 @@ function runLiveSession(config, webSocket) {
 }
 
 function subscribe(config, webSocket, subscriptionId, positions, currency) {
-  const live = positions.filter((position) => isIsin(position.isin));
+  const live = positions.filter(isLive);
   const prices = new Map(live.map((position) => [position.isin, position.latestQuote]));
-  const staticPositions = positions.filter((position) => !isIsin(position.isin))
-    .map((position) => ({ isin: position.isin, reason: 'NO_ISIN' }));
+  const staticPositions = positions.filter((position) => !isLive(position))
+    .map((position) => ({ isin: position.isin, reason: isIsin(position.isin) ? 'NOT_IN_FEED' : 'NO_ISIN' }));
   sendFrame(webSocket, { kind: 'subscribed', subscriptionId, livePositions: prices.size, staticPositions });
 
   const priceOf = (position) => prices.get(position.isin) ?? position.latestQuote;
@@ -212,6 +212,7 @@ function portfolioValue(positions, priceOf) {
 
 // A 12-character ISIN gets live quotes; anything else (empty, "_NA_…") is a static position.
 const isIsin = (isin) => /^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(isin);
+const isLive = (position) => isIsin(position.isin) && position.type !== '82_crypto';
 
 function rejectUpgrade(socket, status) {
   socket.end(`HTTP/1.1 ${status} ${http.STATUS_CODES[status]}\r\nContent-Length: 0\r\n\r\n`);

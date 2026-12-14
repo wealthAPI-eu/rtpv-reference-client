@@ -44,6 +44,13 @@ test('the mock rejects a second depots subscribe within a second with TOO_MANY_R
   assert.deepEqual(errors.map((frame) => frame.code), ['TOO_MANY_REQUESTS']);
 });
 
+test('the mock lists a crypto position as static with NOT_IN_FEED', async () => {
+  const bitcoin = { isin: 'XF000BTC0017', numberOfLots: 1, type: '82_crypto', currency: 'EUR', latestQuote: 1 };
+  const [frame] = await withMock((baseUrl) => exchange(baseUrl, [portfolioSubscribe({ securities: [bitcoin] })], 1));
+  assert.deepEqual([frame.livePositions, frame.staticPositions],
+    [0, [{ isin: 'XF000BTC0017', reason: 'NOT_IN_FEED' }]]);
+});
+
 test('the mock rejects the protocol v1 type names with BAD_REQUEST', async () => {
   const subscribe = portfolioSubscribe({ securities: [{ isin: 'X', numberOfLots: 1, type: 'STOCK', latestQuote: 1 }] });
   const [frame] = await withMock((baseUrl) => exchange(baseUrl, [subscribe], 1));
