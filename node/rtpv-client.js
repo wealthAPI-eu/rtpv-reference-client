@@ -1,23 +1,42 @@
-// The three RTPV calls, written for Node.js 24 (built-in fetch and WebSocket, no packages needed).
+// The RTPV calls, written for Node.js 24 (built-in fetch and WebSocket, no packages needed).
 
-import { endpointsFor } from '../shared/rtpv-protocol.js';
+import { depotsSeriesUrl, endpointsFor } from '../shared/rtpv-protocol.js';
 
 export class HttpError extends Error {
-  constructor(what, response) {
-    super(`${what} failed: HTTP ${response.status}`);
+  constructor(what, response, body) {
+    // 4xx/5xx answers may carry { kind: "error", code, message }; show the code and message when they do.
+    const detail = body?.kind === 'error' ? ` (${body.code}: ${body.message})` : '';
+    super(`${what} failed: HTTP ${response.status}${detail}`);
     this.status = response.status;
+    this.code = body?.code;
+  }
+
+  static async of(what, response) {
+    const body = await response.json().catch(() => null);
+    return new HttpError(what, response, body);
   }
 }
 
 // Step 1 (REST): the portfolio value since the start of the day, one point per 15 minutes.
 // Authenticated with the JWT as a Bearer token. Returns the parsed JSON: { valuations: [...] }.
+// Portfolio mode: POST the securities.
 export async function fetchIntraDaySeries({ baseUrl, token, portfolio }) {
+  const { securities, targetCurrency } = portfolio;
   const response = await fetch(endpointsFor(baseUrl).intraDaySeries, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(portfolio),
+    body: JSON.stringify({ securities, targetCurrency }),
   });
-  if (!response.ok) throw new HttpError('Loading the intra-day series', response);
+  if (!response.ok) throw await HttpError.of('Loading the intra-day series', response);
+  return response.json();
+}
+
+// Depots mode: GET with the depot IDs; the server loads the depots' investments with the token.
+export async function fetchDepotsSeries({ baseUrl, token, depotIds, targetCurrency }) {
+  const response = await fetch(depotsSeriesUrl(baseUrl, depotIds, targetCurrency), {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw await HttpError.of('Loading the intra-day series', response);
   return response.json();
 }
 
@@ -29,7 +48,7 @@ export async function requestWebSocketCookie({ baseUrl, token }) {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}` },
   });
-  if (!response.ok) throw new HttpError('Requesting the WebSocket cookie', response);
+  if (!response.ok) throw await HttpError.of('Requesting the WebSocket cookie', response);
   const cookie = response.headers.getSetCookie()
     .map((header) => header.split(';')[0].trim())
     .find((pair) => pair.startsWith('ws_auth='));

@@ -32,11 +32,11 @@ so no exchange-rate lookup is needed; a portfolio with other currencies also nee
 What to check:
 
 * The series has one point per 15 minutes from 00:00 UTC up to the last passed quarter hour.
-* `[server] Received portfolio with 9 securities.` arrives, then one `initial value` line, then live lines
-  with `server … ms` (time inside RTPV, from quote receipt to send) and `delivery … ms`.
+* `[subscribed] subscription 1: 9 live positions, 0 static` arrives, then one `initial value` line, then live
+  lines with `server … ms` (time inside RTPV, from quote receipt to send) and `delivery … ms`.
 * Restart RTPV while the CLI runs: the CLI prints `[reconnecting]`, backs off, fetches a new cookie,
   resubscribes and continues. After more than a minute of downtime it reloads the series.
-* Send a changed portfolio from the web page (**Send changed portfolio**): a new acknowledgement and initial
+* Send a changed portfolio from the web page (**Send changed subscription**): a new `subscribed` and initial
   value arrive and only the new ISINs drive updates.
 
 Quick unauthenticated checks that need no token:
@@ -49,8 +49,8 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST \
 
 ## Mock server and automated tests
 
-`npm test` runs the unit tests and drives the CLI against `mock/mock-server.js` (happy path, `--all`,
-rejected token, reconnect after the server drops the connection). With `CHROME_PATH` set it also loads the
-web page in headless Chrome against the mock and checks the status, the current value, the acknowledgement and
-that the chart gets points. A Chrome for Testing or `chrome-headless-shell` binary (for example from a
-Puppeteer cache) is enough. That test needs internet access for the Chart.js CDN.
+`npm test` runs the unit tests, checks the mock's protocol v2 behaviour and drives the CLI against
+`mock/mock-server.js` (happy path, `--all`, depots mode, rejected token, reconnect after the server drops the
+connection). With `CHROME_PATH` set it also loads the web page in headless Chrome against the mock and checks
+the status, the current value, the subscribed summary, that the chart gets points, and a switch to depots.
+A Chrome for Testing or `chrome-headless-shell` binary (for example from a Puppeteer cache) is enough. That test needs internet access for the Chart.js CDN.

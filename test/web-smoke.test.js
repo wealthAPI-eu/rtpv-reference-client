@@ -1,4 +1,5 @@
-// Loads the web page in headless Chrome against the mock server and checks that the chart fills up.
+// Loads the web page in headless Chrome against the mock server and checks that the chart fills up,
+// then switches to depots mode.
 // Skipped unless CHROME_PATH points to a Chrome or chrome-headless-shell binary.
 // Needs internet access for the Chart.js CDN.
 import { test } from 'node:test';
@@ -13,7 +14,7 @@ import { startStaticServer } from '../tools/serve-static.js';
 const chromePath = process.env.CHROME_PATH;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-test('the web page loads the series, goes live and keeps extending the chart', { skip: !chromePath }, async () => {
+test('the web page loads the series, goes live, keeps extending the chart and switches to depots', { skip: !chromePath }, async () => {
   const web = await startStaticServer(0);
   const pageOrigin = `http://localhost:${web.address().port}`;
   const mock = await startMockServer({ port: 0, tickMs: 100, allowedOrigins: [pageOrigin] });
@@ -39,14 +40,20 @@ test('the web page loads the series, goes live and keeps extending the chart', {
     assert.equal(status, 'live');
     assert.match(value, /\d/);
     assert.equal(currency, 'EUR');
-    assert.match(messages, /Received portfolio with 9 securities\./);
+    assert.match(messages, /Subscribed \(subscription 1\): 9 live positions, 0 static/);
     assert.ok(points > 2, `expected series plus live points, got ${points}`);
+
+    await page.evaluate(`
+      document.getElementById('depot-ids').value = '3, 4';
+      document.getElementById('update-subscription').click();`);
+    await page.waitFor(`document.getElementById('messages').textContent
+      .includes('Subscribed (subscription 2): 6 live positions, 2 static')`);
     page.close();
   } finally {
     chrome.process.kill();
     mock.close();
     web.close();
-    await rm(profile, { recursive: true, force: true });
+    await rm(profile, { recursive: true, force: true, maxRetries: 10 }); // Chrome may still be writing to it
   }
 });
 

@@ -24,12 +24,12 @@ async function withMock(settings, body) {
   }
 }
 
-test('the CLI prints the series summary, then the acknowledgement, the initial value and live values', async () => {
+test('the CLI prints the series summary, then the subscribed summary, the initial value and live values', async () => {
   const { code, stdout } = await withMock({}, (port) => runCli(port, 'mock-token', ['--max-updates', '4']));
   assert.equal(code, 0);
   assert.match(stdout, /Intra-day series: \d+ points/);
   assert.match(stdout, /first .* EUR\n {2}last /);
-  assert.match(stdout, /\[server\] Received portfolio with 9 securities\./);
+  assert.match(stdout, /\[subscribed\] subscription 1: 9 live positions, 0 static/);
   assert.match(stdout, /EUR {2}initial value/);
   assert.match(stdout, /EUR {2}server \d+ ms, delivery -?\d+ ms/);
 });
@@ -50,5 +50,21 @@ test('the CLI reconnects and subscribes again after the server closes the connec
     (port) => runCli(port, 'mock-token', ['--max-updates', '14']));
   assert.equal(code, 0);
   assert.match(stdout, /\[reconnecting\] connection closed \(code 1001\)/);
-  assert.ok(stdout.match(/Received portfolio with 9 securities/g).length >= 2);
+  assert.ok(stdout.match(/\[subscribed\] subscription 1: 9 live positions/g).length >= 2);
+});
+
+test('the CLI values depots with --depot-id, series and live', async () => {
+  const { code, stdout } = await withMock({},
+    (port) => runCli(port, 'mock-token', ['--depot-id', '3', '--depot-id', '4', '--max-updates', '3']));
+  assert.equal(code, 0);
+  assert.match(stdout, /Intra-day series: \d+ points/);
+  assert.match(stdout, /\[subscribed\] subscription 1: 6 live positions, 2 static/);
+  assert.match(stdout, /static \(no ISIN\) {2}NO_ISIN/);
+  assert.match(stdout, /EUR {2}initial value/);
+});
+
+test('the CLI rejects a depot ID that is not a positive integer before calling the service', async () => {
+  const { code, stderr } = await withMock({}, (port) => runCli(port, 'mock-token', ['--depot-id', '0']));
+  assert.equal(code, 1);
+  assert.match(stderr, /Invalid --depot-id:\n {2}"depotIds" must hold positive integers, not 0\./);
 });

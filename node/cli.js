@@ -2,18 +2,21 @@
 // Reference command-line client for the realtime portfolio valuation (RTPV) API.
 // 1. Loads today's portfolio value series over REST and prints a summary.
 // 2. Opens the WebSocket live stream and prints every new portfolio value with its latency.
+// Values either the securities of a portfolio file (portfolio mode, the default) or the user's
+// wealthAPI depots given with --depot-id (depots mode).
 //
-// Usage: RTPV_TOKEN=... node node/cli.js [--base-url URL] [--portfolio FILE] [--all] [--series-only]
-//        [--max-updates N] [--verbose]
+// Usage: RTPV_TOKEN=... node node/cli.js [--base-url URL] [--portfolio FILE | --depot-id N ...] [--all]
+//        [--series-only] [--max-updates N] [--verbose]
 // Without RTPV_TOKEN the token is asked for interactively (input hidden).
 
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { fetchIntraDaySeries, openLiveSocket, requestWebSocketCookie } from './rtpv-client.js';
+import { fetchDepotsSeries, fetchIntraDaySeries, openLiveSocket, requestWebSocketCookie } from './rtpv-client.js';
 import { startLiveSession } from '../shared/live-session.js';
 import {
-  endpointsFor, latencyOf, maskToken, portfolioProblems, seriesPoints, summarizeSeries,
+  depotIdsProblems, depotsSeriesUrl, depotsSubscribe, endpointsFor, latencyOf, maskToken, portfolioProblems,
+  portfolioSubscribe, seriesPoints, summarizeSeries,
 } from '../shared/rtpv-protocol.js';
 
 const DEFAULT_PORTFOLIO = fileURLToPath(new URL('../example-portfolio.json', import.meta.url));
@@ -21,6 +24,8 @@ const DEFAULT_PORTFOLIO = fileURLToPath(new URL('../example-portfolio.json', imp
 const HELP = `Options:
   --base-url URL     RTPV base URL (default: $RTPV_BASE_URL or https://sandbox.wealthapi.eu)
   --portfolio FILE   portfolio JSON file (default: example-portfolio.json)
+  --depot-id N       value this wealthAPI depot of the user instead of a portfolio file (depots mode);
+                     repeat for up to 20 depots
   --all              print every point of the intra-day series, not only the summary
   --series-only      print the intra-day series and exit, without the live stream
   --max-updates N    exit after N live values (useful for smoke tests)
@@ -31,9 +36,10 @@ async function main() {
   const options = readOptions();
   if (options.help) return console.log(HELP);
 
-  const portfolio = await readPortfolio(options.portfolio);
+  const depotIds = options.depotIds.length > 0 ? readDepotIds(options.depotIds) : null;
+  const portfolio = depotIds ? null : await readPortfolio(options.portfolio);
   const token = process.env.RTPV_TOKEN || (await promptForToken());
-  const config = { baseUrl: options.baseUrl, token, portfolio };
+  const config = { baseUrl: options.baseUrl, token, portfolio, depotIds };
   if (options.verbose) printRequestPlan(config);
 
   await printIntraDaySeries(config, options.all);
@@ -46,6 +52,7 @@ function readOptions() {
     options: {
       'base-url': { type: 'string', default: process.env.RTPV_BASE_URL || 'https://sandbox.wealthapi.eu' },
       portfolio: { type: 'string', default: DEFAULT_PORTFOLIO },
+      'depot-id': { type: 'string', multiple: true, default: [] },
       all: { type: 'boolean', default: false },
       'series-only': { type: 'boolean', default: false },
       'max-updates': { type: 'string' },
@@ -56,6 +63,7 @@ function readOptions() {
   return {
     baseUrl: values['base-url'],
     portfolio: values.portfolio,
+    depotIds: values['depot-id'],
     all: values.all,
     seriesOnly: values['series-only'],
     maxUpdates: values['max-updates'] ? Number(values['max-updates']) : Infinity,
@@ -71,10 +79,18 @@ async function readPortfolio(path) {
   return portfolio;
 }
 
+function readDepotIds(values) {
+  const depotIds = values.map((value) => (/^\d+$/.test(value) ? Number(value) : value));
+  const problems = depotIdsProblems(depotIds);
+  if (problems.length > 0) throw new Error(`Invalid --depot-id:\n  ${problems.join('\n  ')}`);
+  return depotIds;
+}
+
 // ---- Step 1: the intra-day series over REST ----
 
 async function printIntraDaySeries(config, printAllPoints) {
-  const points = seriesPoints(await fetchIntraDaySeries(config));
+  const response = config.depotIds ? await fetchDepotsSeries(config) : await fetchIntraDaySeries(config);
+  const points = seriesPoints(response);
   const summary = summarizeSeries(points);
   console.log(`Intra-day series: ${summary.count} points (15-minute slots, times in UTC)`);
   if (summary.count === 0) return;
@@ -92,7 +108,7 @@ function streamLiveValues(config, maxUpdates) {
     let updates = 0;
     console.log('Live values (Ctrl+C to stop):');
     const session = startLiveSession({
-      portfolio: config.portfolio,
+      subscription: config.depotIds ? depotsSubscribe(config.depotIds) : portfolioSubscribe(config.portfolio),
       authenticate: () => requestWebSocketCookie(config),
       openSocket: (cookie) => openLiveSocket({ baseUrl: config.baseUrl, cookie }),
       onFrame: (frame, receivedAtMs) => {
@@ -112,8 +128,9 @@ function streamLiveValues(config, maxUpdates) {
 }
 
 function printFrame(frame, receivedAtMs) {
-  if (frame.kind === 'info') return console.log(`  [server] ${frame.text}`);
+  if (frame.kind === 'subscribed') return printSubscribed(frame);
   if (frame.kind === 'error') return console.log(`  [server error] ${frame.code}: ${frame.message}`);
+  if (frame.kind !== 'value') return; // kinds this client does not know yet
   const { serverProcessingMs, deliveryMs } = latencyOf(frame, receivedAtMs);
   const latency = serverProcessingMs === null
     ? 'initial value'
@@ -121,11 +138,20 @@ function printFrame(frame, receivedAtMs) {
   console.log(`  ${formatPoint({ time: frame.timestamp, value: frame.value, currency: frame.currency })}  ${latency}`);
 }
 
+function printSubscribed({ subscriptionId, livePositions, staticPositions }) {
+  console.log(`  [subscribed] subscription ${subscriptionId}: ${livePositions} live positions, `
+    + `${staticPositions.length} static`);
+  staticPositions.forEach(({ isin, reason }) => console.log(`    static ${isin || '(no ISIN)'}  ${reason}`));
+}
+
 function printStatus(status, detail) {
   if (status === 'reconnecting') {
     console.log(`  [${status}] ${detail.error.message}; retry ${detail.attempt} in ${detail.delayMs} ms`);
   } else if (status === 'failed') {
     console.log(`  [${status}] ${detail.error.message}`);
+    if (detail.error.status === 401 || detail.error.code === 'TOKEN_INVALID') {
+      console.log('  The token was rejected: get a new token and start again.');
+    }
   } else {
     console.log(`  [${status}]`);
   }
@@ -139,9 +165,10 @@ function formatPoint({ time, value, currency }) {
   return `${time.toISOString()}  ${amount.format(value).padStart(14)} ${currency}`;
 }
 
-function printRequestPlan({ baseUrl, token }) {
+function printRequestPlan({ baseUrl, token, depotIds }) {
   const urls = endpointsFor(baseUrl);
-  console.log(`POST ${urls.intraDaySeries}  (Authorization: Bearer ${maskToken(token)})`);
+  if (depotIds) console.log(`GET  ${depotsSeriesUrl(baseUrl, depotIds)}  (Authorization: Bearer ${maskToken(token)})`);
+  else console.log(`POST ${urls.intraDaySeries}  (Authorization: Bearer ${maskToken(token)})`);
   console.log(`POST ${urls.webSocketAuth}  (Authorization: Bearer ${maskToken(token)})`);
   console.log(`WS   ${urls.liveStream}  (Cookie: ws_auth=…)`);
 }

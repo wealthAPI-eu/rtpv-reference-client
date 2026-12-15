@@ -108,9 +108,13 @@
     <label>Portfolio (JSON)
       <textarea id="portfolio" spellcheck="false"></textarea>
     </label>
+    <label>Depot IDs (optional, separated by commas; when filled, the page values these wealthAPI depots
+      instead of the portfolio above)
+      <input id="depot-ids" spellcheck="false" placeholder="e.g. 123, 456">
+    </label>
     <div class="buttons">
       <button id="connect" class="primary" type="submit">Load and go live</button>
-      <button id="update-portfolio" type="button" disabled>Send changed portfolio</button>
+      <button id="update-subscription" type="button" disabled>Send changed subscription</button>
       <button id="disconnect" type="button" disabled>Disconnect</button>
     </div>
     <p class="hint">This page's origin must be allowed by the service (CORS), see README.</p>

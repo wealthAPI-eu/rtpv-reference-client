@@ -1,9 +1,14 @@
 // Reference web client for the realtime portfolio valuation (RTPV) API.
 // Flow: 1) load today's series over REST, 2) get the ws_auth cookie, 3) open the WebSocket,
-// send the portfolio and append every new value to the same chart.
+// subscribe and append every new value to the same chart.
+// Values the portfolio in the text box (portfolio mode), or the depots in "Depot IDs" when that is filled
+// (depots mode).
 
 import { startLiveSession } from '../shared/live-session.js';
-import { endpointsFor, latencyOf, portfolioProblems, seriesPoints } from '../shared/rtpv-protocol.js';
+import {
+  depotIdsProblems, depotsSeriesUrl, depotsSubscribe, endpointsFor, latencyOf, portfolioProblems,
+  portfolioSubscribe, seriesPoints,
+} from '../shared/rtpv-protocol.js';
 import { addLivePoint } from './live-points.js';
 
 const $ = (id) => document.getElementById(id);
@@ -20,22 +25,22 @@ $('settings').addEventListener('submit', (event) => {
   connect().catch(showFailure);
 });
 $('disconnect').addEventListener('click', () => session?.stop());
-$('update-portfolio').addEventListener('click', () => {
-  const portfolio = readPortfolio();
-  if (!portfolio || !session) return;
-  // The chart belongs to the old portfolio: reload the series, and replace the live subscription.
-  config.portfolio = portfolio;
+$('update-subscription').addEventListener('click', () => {
+  const selection = readSelection();
+  if (!selection || !session) return;
+  // The chart belongs to the old subscription: reload the series, and replace the live subscription.
+  Object.assign(config, selection);
   liveData = [];
   loadSeries(config).catch((error) => addMessage(`Reloading the series failed: ${error.message}`));
-  session.changePortfolio(portfolio);
+  session.changeSubscription(subscriptionFor(config));
 });
 loadExamplePortfolio();
 
 async function connect() {
   session?.stop();
-  const portfolio = readPortfolio();
-  if (!portfolio) return;
-  config = { baseUrl: $('base-url').value.trim(), token: $('token').value.trim(), portfolio };
+  const selection = readSelection();
+  if (!selection) return;
+  config = { baseUrl: $('base-url').value.trim(), token: $('token').value.trim(), ...selection };
   setConnected(true);
   liveData = [];
 
@@ -43,7 +48,7 @@ async function connect() {
   await loadSeries(config);
 
   session = startLiveSession({
-    portfolio,
+    subscription: subscriptionFor(config),
     authenticate: () => requestWebSocketCookie(config),
     openSocket: () => new WebSocket(endpointsFor(config.baseUrl).liveStream),
     onFrame: handleFrame,
@@ -54,16 +59,25 @@ async function connect() {
   });
 }
 
-// ---- The three API calls ----
+// Depots mode when depot IDs are given, portfolio mode otherwise.
+function subscriptionFor({ depotIds, portfolio }) {
+  return depotIds ? depotsSubscribe(depotIds) : portfolioSubscribe(portfolio);
+}
+
+// ---- The API calls ----
 
 // Step 1: today's series, one value per 15 minutes since 00:00 UTC. A normal CORS request with a Bearer token.
-async function loadSeries({ baseUrl, token, portfolio }) {
-  const response = await fetch(endpointsFor(baseUrl).intraDaySeries, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(portfolio),
-  });
-  if (!response.ok) throw httpError('Loading the intra-day series', response);
+// Portfolio mode POSTs the securities; depots mode GETs the series of the depots.
+async function loadSeries({ baseUrl, token, depotIds, portfolio }) {
+  const headers = { Authorization: `Bearer ${token}` };
+  const response = depotIds
+    ? await fetch(depotsSeriesUrl(baseUrl, depotIds), { headers })
+    : await fetch(endpointsFor(baseUrl).intraDaySeries, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ securities: portfolio.securities, targetCurrency: portfolio.targetCurrency }),
+    });
+  if (!response.ok) throw await httpError('Loading the intra-day series', response);
   seriesData = seriesPoints(await response.json());
   liveData = liveData.filter((point) => point.time > (seriesData.at(-1)?.time ?? 0));
   redrawChart();
@@ -77,14 +91,17 @@ async function requestWebSocketCookie({ baseUrl, token }) {
     headers: { Authorization: `Bearer ${token}` },
     credentials: 'include',
   });
-  if (!response.ok) throw httpError('Requesting the WebSocket cookie', response);
+  if (!response.ok) throw await httpError('Requesting the WebSocket cookie', response);
 }
 
 // Step 3 happens in startLiveSession: `new WebSocket(url)` sends the cookie automatically,
-// then the portfolio is sent as the first message.
+// then the subscribe message is sent as the first message.
 
-function httpError(what, response) {
-  const error = new Error(`${what} failed: HTTP ${response.status}`);
+// 4xx/5xx answers may carry { kind: "error", code, message }; show the code and message when they do.
+async function httpError(what, response) {
+  const body = await response.json().catch(() => null);
+  const detail = body?.kind === 'error' ? ` (${body.code}: ${body.message})` : '';
+  const error = new Error(`${what} failed: HTTP ${response.status}${detail}`);
   error.status = response.status;
   return error;
 }
@@ -92,8 +109,12 @@ function httpError(what, response) {
 // ---- Live frames and connection status ----
 
 function handleFrame(frame, receivedAtMs) {
-  if (frame.kind === 'info') return addMessage(frame.text);
+  if (frame.kind === 'subscribed') {
+    return addMessage(`Subscribed (subscription ${frame.subscriptionId}): ${frame.livePositions} live positions, `
+      + `${frame.staticPositions.length} static`);
+  }
   if (frame.kind === 'error') return addMessage(`Error ${frame.code}: ${frame.message}`);
+  if (frame.kind !== 'value') return; // kinds this page does not know yet
   const { serverProcessingMs, deliveryMs } = latencyOf(frame, receivedAtMs);
   $('value').textContent = amount.format(frame.value);
   $('currency').textContent = frame.currency;
@@ -130,7 +151,7 @@ function showStatus(text, tone) {
 function setConnected(connected) {
   $('connect').disabled = connected;
   $('disconnect').disabled = !connected;
-  $('update-portfolio').disabled = !connected;
+  $('update-subscription').disabled = !connected;
 }
 
 function addMessage(text) {
@@ -140,7 +161,21 @@ function addMessage(text) {
   while ($('messages').children.length > 20) $('messages').lastChild.remove();
 }
 
-// ---- Portfolio input ----
+// ---- Portfolio and depot input ----
+
+// { depotIds } when depot IDs are filled in, otherwise { portfolio }; null (with a status) when invalid.
+function readSelection() {
+  const text = $('depot-ids').value.trim();
+  if (text === '') {
+    const portfolio = readPortfolio();
+    return portfolio && { portfolio, depotIds: null };
+  }
+  const depotIds = text.split(/[\s,]+/).map((value) => (/^\d+$/.test(value) ? Number(value) : value));
+  const problems = depotIdsProblems(depotIds);
+  if (problems.length === 0) return { depotIds, portfolio: null };
+  showStatus(`depot IDs are invalid: ${problems[0]}`, 'critical');
+  return null;
+}
 
 function readPortfolio() {
   let portfolio;
