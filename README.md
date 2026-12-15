@@ -4,9 +4,10 @@ The realtime portfolio valuation service (RTPV) tells you what a portfolio is wo
 **how its value moved today**. You tell it which portfolio: either the user's wealthAPI depots (by their IDs)
 or a list of securities you send. It prices them with live market quotes.
 
-These clients speak **version 2** of the WebSocket protocol. The protocol guide we send with these clients
-describes every message in detail, with JSON Schemas and TypeScript types. This README covers what you need
-to get going.
+These clients speak **version 2** of the WebSocket protocol. Every message is described in detail in the
+AsyncAPI document at
+<https://sandbox.wealthapi.eu/realtimePortfolioValuation/api/asyncapi-ui/index.html>, which also offers the
+JSON Schemas and the protocol guide for download. This README covers what you need to get going.
 
 This folder contains two small, complete clients you can read, run and copy from:
 
@@ -47,8 +48,9 @@ Draw the series from step 1, then append every value from step 3 to the same cha
 
 The API reference (OpenAPI/Swagger) for the REST endpoints is at
 <https://sandbox.wealthapi.eu/realtimePortfolioValuation/api/swagger-ui/index.html>
-(machine-readable: `…/realtimePortfolioValuation/api/v3/api-docs`). This guide adds what Swagger cannot show:
-the WebSocket stream, the authentication flow and how to stay connected.
+(machine-readable: `…/realtimePortfolioValuation/api/v3/api-docs`). The WebSocket messages are in the AsyncAPI
+document linked above. This guide adds how the pieces fit together: the authentication flow, the stream and how
+to stay connected.
 
 ## Two ways to say what to value
 
@@ -73,7 +75,7 @@ the same ISIN in several depots are added up. The test user's depots are listed 
 |-------|----------|---------|
 | `targetCurrency` | no (default `EUR`) | Currency (ISO 4217) in which all values are reported. |
 | `securities` | yes | At most 1000 positions. |
-| `securities[].isin` | yes | ISIN of the security. A position without a valid ISIN (for example empty) is valued at its `latestQuote` and gets no live updates. |
+| `securities[].isin` | yes | ISIN of the security. A position without a valid ISIN (for example empty) is valued at a fixed amount (`latestQuote × numberOfLots`, a hundredth of that if percent-quoted) and gets no live updates. |
 | `securities[].numberOfLots` | yes | How many units you hold. For bonds: the nominal amount. |
 | `securities[].type` | yes | The wealthAPI investment type: `11_stock`, `21_fund`, `22_etf`, `31_bond`, `41_cash`, `51_certos`, `52_future`, `61_pmetals`, `71_massets`, `81_fcurr`, `82_crypto`, `91_managed`. |
 | `securities[].latestQuote` | yes | Your last known price. Used until the service has a quote for it today. |
@@ -147,7 +149,7 @@ Authorization: Bearer <JWT>
 Response `200` with an empty body and this header:
 
 ```
-Set-Cookie: ws_auth=<token>; Path=/; Max-Age=300; Secure; HttpOnly; SameSite=None
+Set-Cookie: ws_auth=<token>; Path=/; Max-Age=300; Secure; HttpOnly; SameSite=None; Partitioned
 ```
 
 * The cookie is valid for **5 minutes**. Open the WebSocket within that time. Get a new cookie before
@@ -304,10 +306,11 @@ Both clients here (`shared/live-session.js`) do this:
   (REST) or a refused handshake (WebSocket).
 * Call endpoint 2 with `credentials: 'include'`, otherwise the browser drops the cookie.
 * The cookie is a **cross-site cookie** when your page and the service are on different sites (different
-  registrable domains, for example `example.com` and `wealthapi.eu`). Browsers increasingly block such cookies:
-  Safari blocks them by default, and users of other browsers can turn them off. If that happens, the
-  WebSocket is refused with a 401 even though the REST calls work. The robust setups are: serve your page
-  from the same site as the service (for example through your own reverse proxy that forwards
+  registrable domains, for example `example.com` and `wealthapi.eu`). Browsers increasingly block such cookies.
+  The cookie is therefore marked `Partitioned`: browsers that support partitioned cookies keep it for your
+  site and send it with your page's WebSocket even when they block other cross-site cookies. A browser that
+  blocks it anyway refuses the WebSocket with a 401 even though the REST calls work. The robust setups are:
+  serve your page from the same site as the service (for example through your own reverse proxy that forwards
   `/realtimePortfolioValuation/api/` to the service), or run the WebSocket from your backend (as the Node.js
   client does) and forward values to your page.
 * Keep the token in memory only. The web client here never stores it.
@@ -365,8 +368,8 @@ replaces the subscription on the open connection.
 Any static web server works; the page has no build step. The page loads Chart.js 4.4.1
 from cdnjs (pinned, with an integrity check). Remember that the page's origin must be allowed by the service
 (see above). The sandbox allows `http://localhost:8000`, so the page works against the sandbox as served
-by `npm run web`. Use a normal browser window: private windows and Safari block the cross-site `ws_auth`
-cookie, and the live stream is then refused (see "Using the service from a web page").
+by `npm run web`. If the live stream is refused right after the cookie request succeeded, the browser
+blocked the cross-site `ws_auth` cookie (see "Using the service from a web page").
 
 ### Trying both without an account (mock server)
 
